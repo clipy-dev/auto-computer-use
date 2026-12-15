@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>auto-computer-use</AssemblyName>
     <RootNamespace>AutoComputerUse</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>Auto Computer Use</Product>
     <Company>clipy-dev</Company>
     <Description>Local Windows computer-use MCP server</Description>

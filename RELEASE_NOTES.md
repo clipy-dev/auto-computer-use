@@ -1,19 +1,11 @@
-第一個版本。讓 Claude、Cursor 這些支援 MCP 的 AI 直接操作你的 Windows 電腦。
+讓你更清楚看到 AI 正在操作電腦。
+
+## 新功能
+- **藍色漸層光圈**：AI 移動滑鼠時，游標周圍會出現跟著走的藍色漸層光圈，點下去的瞬間會縮一下，並擴散出一圈藍色波紋
+- **螢幕藍色邊框**：AI 開始操作時，那個螢幕四周會亮起藍色邊框，停手約 4 秒後淡出；等你確認危險動作時會一直亮著
+- **用你的實體滑鼠**：drive 模式下 `ui_act` 的 invoke／toggle／select／set_value 改成真的把滑鼠移過去點（填值是點進去再打字），不再在背後直接觸發。如果那個按鈕被別的視窗擋住，才退回 UI Automation，並在回應裡註明
+
+光圈、邊框和提示條都不會出現在 AI 拿到的截圖裡。background 模式不動滑鼠（邊框是紫色），dry_run 是琥珀色。
 
 ## 下載
-下面的 `auto-computer-use.exe`（約 2.8 MB，不用安裝 .NET）。放到固定位置後點兩下，它會印出 Claude Desktop／Claude Code／Cursor 的設定方式。
-
-## 有什麼
-- 截圖（整個螢幕、單一螢幕或單一視窗，被擋住的視窗也能截）
-- 用 UI Automation 讀出按鈕、輸入框，直接按下或填入
-- 點擊、拖曳、捲動、打字（中文可）、快捷鍵，滑鼠是滑過去的
-- 三種模式：drive（真的滑鼠鍵盤）／background（不碰你的滑鼠）／dry_run（只預覽）
-- 連按兩次 Esc 緊急停止；你在用滑鼠鍵盤時會先停；寄出、刪除、付款這類動作會先跳視窗問你
-- 不連網，紀錄只存在 `%LOCALAPPDATA%\auto-computer-use\runs`
-
-## 需求
-Windows 10 / 11（x64）
-
-## 已知限制
-- background 模式的點擊靠視窗訊息，Chrome、Electron 這類 App 不一定吃得到，這時候用 ui_act 或切回 drive
-- Windows SmartScreen 可能會擋第一次執行（exe 沒有簽章），按「其他資訊 → 仍要執行」
+下面的 `auto-computer-use.exe`，Windows 10 / 11（x64）。第一次執行若被 SmartScreen 擋，按「其他資訊 → 仍要執行」。

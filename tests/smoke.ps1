@@ -105,6 +105,14 @@ try {
     $v2 = Invoke-Tool "ui_act" @{ id = $id; action = "get_value" }
     Write-Host "   value now: $(($v2.content | Where-Object type -eq 'text').text)"
 
+    # drive mode: set_value must go through the real mouse + keyboard
+    $null = Invoke-Tool "set_mode" @{ mode = "drive" }
+    $sv = Invoke-Tool "ui_act" @{ id = $id; action = "set_value"; value = "drive mouse ok" }
+    if ((($sv.content | Where-Object type -eq "text").text) -notmatch "mouse") { Write-Warning "set_value did not use the mouse" }
+    Start-Sleep -Milliseconds 300
+    $v3 = Invoke-Tool "ui_act" @{ id = $id; action = "get_value" }
+    if ((($v3.content | Where-Object type -eq "text").text) -notmatch "drive mouse ok") { throw "drive set_value not applied" }
+
     $null = Invoke-Tool "set_mode" @{ mode = "dry_run" }
     $dry = Invoke-Tool "click" @{ x = 20; y = 20; screenshot = $true }
     if ((($dry.content | Where-Object type -eq "text").text -join "") -notmatch "dry_run") { throw "dry_run click executed?" }

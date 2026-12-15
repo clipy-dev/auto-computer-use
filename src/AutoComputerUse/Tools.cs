@@ -69,8 +69,9 @@ public static class Tools
          """, true, false),
 
         ("ui_act", "Act on control",
-         "Operate a control by id from ui_tree/ui_find. invoke/toggle/select/expand/collapse/set_value/focus work without " +
-         "moving the mouse; click / double_click / right_click click the control's live center.",
+         "Operate a control by id from ui_tree/ui_find. In drive mode invoke/toggle/select/set_value move the user's real pointer " +
+         "to the control and click (set_value then types), so the user sees it; in background mode they run through UI Automation " +
+         "without touching the pointer. click / double_click / right_click click the control's live center.",
          $$"""
          { "type": "object", "required": ["id", "action"], "properties": {
              "id":     { "type": "integer" },
@@ -540,10 +541,10 @@ public static class Tools
             if (!hasPoint) throw new ToolError($"{label} has no on-screen position. Try action \"invoke\" or scroll_into_view.");
             int clicks = action == "double_click" ? 2 : 1;
             var btn = action == "right_click" ? MouseButton.Right : MouseButton.Left;
-            Overlay.Ripple(center.X, center.Y, Safety.ModeAccent);
             if (Safety.Mode == Mode.Background)
             {
                 string? how = action == "click" ? Uia.Invoke(id) : null;
+                Overlay.Ripple(center.X, center.Y, Safety.ModeAccent);
                 if (how is null) BackgroundInput.Click(center.X, center.Y, btn, clicks);
                 done = $"{action} {label} ({how ?? "window message"}, pointer untouched)";
             }
@@ -553,11 +554,27 @@ public static class Tools
                 done = $"{action} {label} at {Where(center)}";
             }
         }
+        else if (Safety.Mode == Mode.Drive && hasPoint && action is "invoke" or "press" or "toggle" or "select" or "set_value"
+                 && Reachable(center, node))
+        {
+            // Drive mode uses the user's real pointer, visibly, instead of triggering the control behind the scenes.
+            Input.Click(center.X, center.Y, MouseButton.Left, 1, []);
+            if (action == "set_value")
+            {
+                Thread.Sleep(90);
+                Input.Combo(Keys.Parse("ctrl+a"));
+                Thread.Sleep(30);
+                Input.Type(Str(a, "value") ?? throw new ToolError("set_value needs `value`."));
+                done = $"{label}: clicked with the mouse and typed the value";
+            }
+            else done = $"{label}: clicked with the mouse at {Where(center)}";
+        }
         else
         {
             if (hasPoint) Overlay.Ripple(center.X, center.Y, Safety.ModeAccent);
             var how = Uia.Do(id, action, Str(a, "value"));
-            done = $"{label}: {how}";
+            done = $"{label}: {how}" + (Safety.Mode == Mode.Drive && hasPoint && action is "invoke" or "toggle" or "select" or "set_value"
+                ? " (control was covered, used UI Automation instead of the mouse)" : "");
         }
         return new Result().Text(done + ".");
     }
@@ -581,9 +598,9 @@ public static class Tools
         if (Safety.Mode == Mode.DryRun) return DryRun($"{btn.ToString().ToLowerInvariant()}-click x{clicks} at {Where(p)}" + (target.Length > 0 ? $" on \"{target}\"" : ""), p);
 
         Overlay.Status(Short(what), Safety.ModeAccent, p);
-        Overlay.Ripple(p.X, p.Y, Safety.ModeAccent);
         if (Safety.Mode == Mode.Background)
         {
+            Overlay.Ripple(p.X, p.Y, Safety.ModeAccent);
             if (mods.Count > 0) throw new ToolError("Modifier clicks need drive mode.");
             var h = BackgroundInput.Click(p.X, p.Y, btn, clicks);
             return new Result().Text($"Sent {btn} click x{clicks} to {Screen.Describe(User32.GetAncestor(h, W.GA_ROOT))} at {Where(p)} (pointer untouched).");
@@ -611,9 +628,7 @@ public static class Tools
         Gate(what, null, p0);
         if (Safety.Mode == Mode.DryRun) return DryRun($"drag from {Where(p0)} to {Where(p1)}", p0);
         Overlay.Status(what, Safety.ModeAccent, p0);
-        Overlay.Ripple(p0.X, p0.Y, Safety.ModeAccent);
         Input.Drag(p0.X, p0.Y, p1.X, p1.Y, Button(a));
-        Overlay.Ripple(p1.X, p1.Y, Safety.ModeAccent);
         return new Result().Text($"Dragged {Where(p0)} -> {Where(p1)}.");
     }
 
@@ -707,6 +722,16 @@ public static class Tools
     }
 
     // ===================================================================== util
+
+    /// <summary>True when a real click at <paramref name="p"/> would land on this control (not on a window covering it).</summary>
+    static bool Reachable(POINT p, Uia.Node node)
+    {
+        var hit = Uia.At(p.X, p.Y);
+        if (hit is null) return false;
+        if (node.Name.Length > 0) return hit.Text.Contains(node.Name, StringComparison.Ordinal);
+        if (node.AutomationId.Length > 0) return hit.Text.Contains(node.AutomationId, StringComparison.Ordinal);
+        return true;
+    }
 
     static string FirstName(string hitText)
     {

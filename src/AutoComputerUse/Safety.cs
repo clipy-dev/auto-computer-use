@@ -65,6 +65,7 @@ public static partial class Safety
     /// </summary>
     public static void Gate(string what, string? risk, POINT? at = null)
     {
+        Overlay.Activity(at);
         if (_stopped)
         {
             bool resume = Ask("Auto Computer Use",
@@ -104,6 +105,7 @@ public static partial class Safety
     public static bool Ask(string title, string body, POINT? at = null)
     {
         Overlay.Status("等待你確認…", Accent.Warn, at, sticky: true);
+        Overlay.ActivityHold(true);
         try
         {
             uint flags = W.MB_YESNO | W.MB_ICONWARNING | W.MB_DEFBUTTON2 | W.MB_TOPMOST | W.MB_SETFOREGROUND;
@@ -113,7 +115,7 @@ public static partial class Safety
             Log.Info($"confirm \"{title}\" -> {(r == W.IDYES ? "yes" : "no")}");
             return r == W.IDYES;
         }
-        finally { Overlay.Release(); }
+        finally { Overlay.Release(); Overlay.ActivityHold(false); }
     }
 
     // ----------------------------------------------------------- risk heuristics

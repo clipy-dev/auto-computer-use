@@ -34,6 +34,7 @@ public static unsafe class Input
         User32.GetCursorPos(out var p);
         double dx = tx - p.X, dy = ty - p.Y;
         double dist = Math.Sqrt(dx * dx + dy * dy);
+        Overlay.HaloPing();
         if (InstantMouse || dist < 3) { MoveAbs(tx, ty); return; }
 
         double dur = Math.Clamp(90 + dist * 0.16, 90, 320);
@@ -47,6 +48,7 @@ public static unsafe class Input
             double e = t * t * t * (t * (t * 6 - 15) + 10); // smootherstep
             int x = (int)Math.Round(p.X + dx * e), y = (int)Math.Round(p.Y + dy * e);
             if (x != lx || y != ly) { MoveAbs(x, y); lx = x; ly = y; }
+            Overlay.HaloPing();
             Thread.Sleep(4);
         }
         MoveAbs(tx, ty);
@@ -78,6 +80,7 @@ public static unsafe class Input
             for (int n = 0; n < clicks; n++)
             {
                 Safety.ThrowIfStopped();
+                Overlay.Ripple(x, y, Safety.ModeAccent);
                 Button(b, true);
                 Thread.Sleep(18);
                 Button(b, false);
@@ -87,6 +90,7 @@ public static unsafe class Input
         finally
         {
             for (int k = modifiers.Count - 1; k >= 0; k--) Key(modifiers[k], true);
+            Overlay.HaloPing(1100);
         }
     }
 
@@ -94,6 +98,7 @@ public static unsafe class Input
     {
         MoveTo(x0, y0);
         Thread.Sleep(30);
+        Overlay.Ripple(x0, y0, Safety.ModeAccent);
         Button(b, true);
         try
         {
@@ -104,12 +109,13 @@ public static unsafe class Input
             MoveTo(x1, y1);
             Thread.Sleep(60);
         }
-        finally { Button(b, false); }
+        finally { Button(b, false); Overlay.Ripple(x1, y1, Safety.ModeAccent); Overlay.HaloPing(1100); }
     }
 
     public static void Scroll(int x, int y, int dx, int dy)
     {
         MoveTo(x, y);
+        Overlay.HaloPing(1200);
         // Smooth: one notch at a time.
         for (int n = 0; n < Math.Abs(dy); n++)
         {

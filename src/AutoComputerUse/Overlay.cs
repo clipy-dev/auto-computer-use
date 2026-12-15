@@ -20,7 +20,8 @@ public static unsafe class Overlay
     static uint _tid;
     static readonly ConcurrentQueue<Action> Queue = new();
     static readonly ManualResetEventSlim Ready = new();
-    static nint _pill, _ripple, _kbHook, _msHook;
+    static nint _pill, _ripple, _halo, _kbHook, _msHook;
+    static readonly nint[] _edges = new nint[4];
     static readonly Stopwatch Clock = Stopwatch.StartNew();
     static bool _timer;
 
@@ -88,12 +89,15 @@ public static unsafe class Overlay
                     uint ex = W.WS_EX_LAYERED | W.WS_EX_TRANSPARENT | W.WS_EX_TOPMOST | W.WS_EX_TOOLWINDOW | W.WS_EX_NOACTIVATE;
                     _pill = User32.CreateWindowEx(ex, cls, name, W.WS_POPUP, 0, 0, 1, 1, 0, 0, inst, 0);
                     _ripple = User32.CreateWindowEx(ex, cls, name, W.WS_POPUP, 0, 0, 1, 1, 0, 0, inst, 0);
+                    _halo = User32.CreateWindowEx(ex, cls, name, W.WS_POPUP, 0, 0, 1, 1, 0, 0, inst, 0);
+                    for (int i = 0; i < 4; i++)
+                        _edges[i] = User32.CreateWindowEx(ex, cls, name, W.WS_POPUP, 0, 0, 1, 1, 0, 0, inst, 0);
                     // Hidden from screenshots so the model only sees the real UI.
                     // ACU_OVERLAY_IN_CAPTURE=1 shows it (used by CI to check the rendering).
                     if (Environment.GetEnvironmentVariable("ACU_OVERLAY_IN_CAPTURE") != "1")
                     {
-                        User32.SetWindowDisplayAffinity(_pill, W.WDA_EXCLUDEFROMCAPTURE);
-                        User32.SetWindowDisplayAffinity(_ripple, W.WDA_EXCLUDEFROMCAPTURE);
+                        foreach (var h in (nint[])[_pill, _ripple, _halo, .. _edges])
+                            User32.SetWindowDisplayAffinity(h, W.WDA_EXCLUDEFROMCAPTURE);
                     }
                 }
             }
@@ -146,6 +150,8 @@ public static unsafe class Overlay
         bool busy = false;
         busy |= TickPill();
         busy |= TickRipple();
+        busy |= TickHalo();
+        busy |= TickBorder();
         if (!busy && _timer) { User32.KillTimer(_pill, 1); _timer = false; }
     }
 
@@ -163,7 +169,7 @@ public static unsafe class Overlay
 
     static void SetPill(string text, Accent accent, POINT near, bool sticky)
     {
-        var (work, dpi) = MonitorWork(near);
+        var (_, work, dpi) = MonitorAt(near);
         float scale = dpi / 96f;
         if (text != _pillText || Math.Abs(scale - _pillScale) > 0.01f)
         {
@@ -238,7 +244,7 @@ public static unsafe class Overlay
         Present(_pill, c, px, py, (byte)(Math.Clamp(e, 0, 1) * 255));
     }
 
-    // ----------------------------------------------------------- ripple
+    // ----------------------------------------------------------- click ripple
 
     static double _ripStart = -1, _ripDur;
     static int _ripX, _ripY;
@@ -247,11 +253,12 @@ public static unsafe class Overlay
 
     static void StartRipple(int x, int y, Accent accent)
     {
-        var (_, dpi) = MonitorWork(new POINT(x, y));
+        var (_, _, dpi) = MonitorAt(new POINT(x, y));
         _ripScale = dpi / 96f;
         _ripX = x; _ripY = y; _ripAccent = accent;
         _ripStart = Now;
-        _ripDur = accent == Accent.DryRun ? 900 : 480;
+        _ripDur = accent == Accent.DryRun ? 900 : 560;
+        _haloPressAt = Now;
         EnsureTimer();
         Animate();
     }
@@ -266,22 +273,173 @@ public static unsafe class Overlay
             _ripStart = -1;
             return false;
         }
-        float s = _ripScale, R = 48 * s;
+        float s = _ripScale, R = 64 * s;
         int size = (int)MathF.Ceiling(R * 2);
         var c = new Canvas(size, size);
         float k = (float)t, eo = 1 - MathF.Pow(1 - k, 3);
-        float fade = MathF.Pow(1 - k, 1.4f);
-        var accent = AccentColor(_ripAccent);
-        float r = 5 * s + eo * 30 * s;
-        var ring = Canvas.Circle(R, R, r);
-        c.Stroke(ring, new Rgba(0, 0, 0, 0.22f * fade), 5 * s);          // halo for light backgrounds
-        c.Stroke(ring, accent.WithA(0.95f * fade), 2.2f * s);
-        float dotA = MathF.Pow(1 - k, 0.7f);
-        c.Soft(Canvas.Circle(R, R, 5 * s), accent.WithA(0.35f * dotA), 4 * s);
-        c.Fill(Canvas.Circle(R, R, 4.2f * s), accent.WithA(dotA));
-        c.Fill(Canvas.Circle(R, R, 1.8f * s), new Rgba(1, 1, 1, dotA));
+        float fade = MathF.Pow(1 - k, 1.5f);
+        var (light, deep) = Gradient(_ripAccent);
+        // Expanding gradient wave: light on the inside, deep on the outer edge.
+        float outer = 10 * s + eo * 46 * s;
+        float width = (4 + 10 * (1 - k)) * s;
+        c.Soft(Canvas.Circle(R, R, outer - width / 2), deep.WithA(0.22f * fade), 8 * s);
+        c.GradientRing(R, R, Math.Max(0, outer - width), outer, light.WithA(0.0f), deep.WithA(0.9f * fade));
+        c.Stroke(Canvas.Circle(R, R, outer), deep.WithA(0.55f * fade), 1.2f * s);
         Present(_ripple, c, _ripX - (int)R, _ripY - (int)R, 255);
         return true;
+    }
+
+    // ----------------------------------------------------------- cursor halo (follows the real pointer)
+
+    static long _haloUntil;            // Environment.TickCount64; written from any thread
+    static double _haloPressAt = -1e9, _haloShownAt;
+    static float _haloAlpha;
+    static bool _haloVisible;
+
+    /// <summary>Keeps the blue gradient halo around the pointer for the next <paramref name="holdMs"/>.</summary>
+    public static void HaloPing(int holdMs = 900)
+    {
+        if (!Enabled || _halo == 0) return;
+        long now = Environment.TickCount64;
+        bool idle = Volatile.Read(ref _haloUntil) < now;
+        Volatile.Write(ref _haloUntil, now + holdMs);
+        if (idle) Post(() => { _haloShownAt = Now; EnsureTimer(); Animate(); });
+    }
+
+    static bool TickHalo()
+    {
+        if (_halo == 0) return false;
+        bool want = Environment.TickCount64 < Volatile.Read(ref _haloUntil);
+        _haloAlpha += ((want ? 1f : 0f) - _haloAlpha) * (want ? 0.30f : 0.16f);
+        if (Math.Abs((want ? 1f : 0f) - _haloAlpha) < 0.01f) _haloAlpha = want ? 1f : 0f;
+        if (!want && _haloAlpha <= 0)
+        {
+            if (_haloVisible) { User32.ShowWindow(_halo, W.SW_HIDE); _haloVisible = false; }
+            return false;
+        }
+        User32.GetCursorPos(out var p);
+        var (_, _, dpi) = MonitorAt(p);
+        float s = dpi / 96f, R = 44 * s;
+        int size = (int)MathF.Ceiling(R * 2);
+        var c = new Canvas(size, size);
+
+        // Gentle breathing, and a quick squeeze when a click lands.
+        float breathe = 1 + 0.05f * MathF.Sin((float)(Now - _haloShownAt) / 240f);
+        float press = (float)Math.Clamp((Now - _haloPressAt) / 220.0, 0, 1);
+        float squeeze = 1 - 0.22f * MathF.Sin(press * MathF.PI);
+        float k = breathe * squeeze;
+        var (light, deep) = Gradient(Safety.ModeAccent);
+        float r1 = 20 * s * k, r0 = 9 * s * k;
+
+        c.Soft(Canvas.Circle(R, R, r1 - 2 * s), deep.WithA(0.30f), 9 * s);           // outer glow
+        c.GradientRing(R, R, r0, r1, light.WithA(0.0f), light.WithA(0.55f));          // inner fade-in
+        c.GradientRing(R, R, r1 - 4 * s * k, r1, light.WithA(0.85f), deep.WithA(0.95f)); // bright rim
+        c.Stroke(Canvas.Circle(R, R, r1 + 0.6f * s), new Rgba(1, 1, 1, 0.35f), 1 * s); // crisp edge on dark UIs
+
+        Present(_halo, c, p.X - (int)R, p.Y - (int)R, (byte)(Math.Clamp(_haloAlpha, 0, 1) * 255));
+        _haloVisible = true;
+        return true;
+    }
+
+    // ----------------------------------------------------------- "AI is in control" screen border
+
+    static long _borderUntil;
+    static float _borderAlpha;
+    static bool _borderVisible;
+    static RECT _borderMon;
+    static float _borderScale = 1;
+    static Accent _borderAccent = Accent.Drive;
+    static string _borderKey = "";
+    static byte[][] _edgeBytes = new byte[4][];
+    static (int x, int y, int w, int h)[] _edgeRects = new (int, int, int, int)[4];
+
+    /// <summary>Lights the border of the monitor at <paramref name="at"/> for a few seconds.</summary>
+    public static void Activity(POINT? at, int holdMs = 4000)
+    {
+        if (!Enabled) return;
+        var p = at ?? Cursor();
+        var accent = Safety.ModeAccent;
+        long until = Environment.TickCount64 + holdMs;
+        Post(() =>
+        {
+            var (mon, _, dpi) = MonitorAt(p);
+            _borderMon = mon;
+            _borderScale = dpi / 96f;
+            _borderAccent = accent;
+            if (until > _borderUntil) _borderUntil = until;
+            EnsureTimer();
+            Animate();
+        });
+    }
+
+    public static void ActivityHold(bool on) =>
+        Post(() => { _borderUntil = Environment.TickCount64 + (on ? 70_000 : 2_000); EnsureTimer(); Animate(); });
+
+    static bool TickBorder()
+    {
+        if (_edges[0] == 0) return false;
+        bool want = Environment.TickCount64 < _borderUntil;
+        _borderAlpha += ((want ? 1f : 0f) - _borderAlpha) * (want ? 0.12f : 0.07f);
+        if (Math.Abs((want ? 1f : 0f) - _borderAlpha) < 0.01f) _borderAlpha = want ? 1f : 0f;
+        if (!want && _borderAlpha <= 0)
+        {
+            if (_borderVisible) { foreach (var e in _edges) User32.ShowWindow(e, W.SW_HIDE); _borderVisible = false; }
+            return false;
+        }
+        string key = $"{_borderMon.Left},{_borderMon.Top},{_borderMon.Width},{_borderMon.Height},{_borderScale},{_borderAccent}";
+        if (key != _borderKey) { BuildEdges(); _borderKey = key; }
+        float breathe = 0.82f + 0.18f * MathF.Sin(Environment.TickCount64 / 520f);
+        byte a = (byte)(Math.Clamp(_borderAlpha * breathe, 0, 1) * 255);
+        for (int i = 0; i < 4; i++)
+        {
+            var (x, y, w, h) = _edgeRects[i];
+            Present(_edges[i], _edgeBytes[i], w, h, x, y, a);
+        }
+        _borderVisible = true;
+        return true;
+    }
+
+    /// <summary>Pre-renders the four edge strips: a solid line at the screen edge fading into a soft inner glow.</summary>
+    static void BuildEdges()
+    {
+        var m = _borderMon;
+        int T = Math.Max(6, (int)MathF.Round(14 * _borderScale));
+        float core = 2.5f * _borderScale;
+        var (light, deep) = Gradient(_borderAccent);
+        // alpha / colour as a function of distance d (px) from the screen edge
+        Span<byte> prof = stackalloc byte[T * 4];
+        for (int d = 0; d < T; d++)
+        {
+            float x = d + 0.5f;
+            float line = Math.Clamp(core + 0.5f - x, 0, 1);
+            float glow = MathF.Pow(1 - x / T, 2.2f) * 0.55f;
+            float al = Math.Clamp(line * 0.95f + glow * (1 - line), 0, 1);
+            float t = Math.Clamp(x / T, 0, 1);
+            var c = new Rgba(deep.R + (light.R - deep.R) * t, deep.G + (light.G - deep.G) * t, deep.B + (light.B - deep.B) * t);
+            prof[d * 4] = (byte)(c.B * al * 255 + 0.5f);
+            prof[d * 4 + 1] = (byte)(c.G * al * 255 + 0.5f);
+            prof[d * 4 + 2] = (byte)(c.R * al * 255 + 0.5f);
+            prof[d * 4 + 3] = (byte)(al * 255 + 0.5f);
+        }
+        int W_ = m.Width, H_ = m.Height;
+        // top, bottom (full width); left, right (between them, so corners never double up)
+        _edgeRects[0] = (m.Left, m.Top, W_, T);
+        _edgeRects[1] = (m.Left, m.Bottom - T, W_, T);
+        _edgeRects[2] = (m.Left, m.Top + T, T, Math.Max(1, H_ - 2 * T));
+        _edgeRects[3] = (m.Right - T, m.Top + T, T, Math.Max(1, H_ - 2 * T));
+        for (int e = 0; e < 4; e++)
+        {
+            var (_, _, w, h) = _edgeRects[e];
+            var buf = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int d = e switch { 0 => y, 1 => h - 1 - y, 2 => x, _ => w - 1 - x };
+                    int o = (y * w + x) * 4;
+                    buf[o] = prof[d * 4]; buf[o + 1] = prof[d * 4 + 1]; buf[o + 2] = prof[d * 4 + 2]; buf[o + 3] = prof[d * 4 + 3];
+                }
+            _edgeBytes[e] = buf;
+        }
     }
 
     // ----------------------------------------------------------- rendering helpers
@@ -295,19 +453,30 @@ public static unsafe class Overlay
         _ => Rgba.Hex(0xEF4444),
     };
 
-    static void Present(nint hwnd, Canvas c, int x, int y, byte alpha)
+    /// <summary>(light, deep) pair for gradients.</summary>
+    static (Rgba light, Rgba deep) Gradient(Accent a) => a switch
+    {
+        Accent.Background => (Rgba.Hex(0xD8B4FE), Rgba.Hex(0x9333EA)),
+        Accent.DryRun or Accent.Warn => (Rgba.Hex(0xFDE68A), Rgba.Hex(0xD97706)),
+        Accent.Stop => (Rgba.Hex(0xFCA5A5), Rgba.Hex(0xDC2626)),
+        _ => (Rgba.Hex(0x93C5FD), Rgba.Hex(0x2563EB)),
+    };
+
+    static void Present(nint hwnd, Canvas c, int x, int y, byte alpha) => Present(hwnd, c.ToBytes(), c.W, c.H, x, y, alpha);
+
+    static void Present(nint hwnd, byte[] bgra, int w, int h, int x, int y, byte alpha)
     {
         nint sdc = User32.GetDC(0);
         nint mdc = Gdi32.CreateCompatibleDC(sdc);
-        var bmi = new BITMAPINFOHEADER { biSize = 40, biWidth = c.W, biHeight = -c.H, biPlanes = 1, biBitCount = 32 };
+        var bmi = new BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
         void* bits;
         nint bmp = Gdi32.CreateDIBSection(sdc, &bmi, 0, &bits, 0, 0);
         if (bmp != 0)
         {
-            c.CopyTo((byte*)bits);
+            bgra.AsSpan(0, w * h * 4).CopyTo(new Span<byte>(bits, w * h * 4));
             nint old = Gdi32.SelectObject(mdc, bmp);
             var dst = new POINT(x, y);
-            var size = new SIZE { cx = c.W, cy = c.H };
+            var size = new SIZE { cx = w, cy = h };
             var src = new POINT(0, 0);
             var blend = new BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = alpha, AlphaFormat = 1 /* AC_SRC_ALPHA */ };
             User32.UpdateLayeredWindow(hwnd, sdc, &dst, &size, mdc, &src, 0, &blend, W.ULW_ALPHA);
@@ -352,14 +521,14 @@ public static unsafe class Overlay
         return (cov, w, h);
     }
 
-    static (RECT work, uint dpi) MonitorWork(POINT p)
+    static (RECT monitor, RECT work, uint dpi) MonitorAt(POINT p)
     {
         nint mon = User32.MonitorFromPoint(p, W.MONITOR_DEFAULTTONEAREST);
         MONITORINFOEX mi = default;
         mi.cbSize = (uint)sizeof(MONITORINFOEX);
         User32.GetMonitorInfo(mon, &mi);
         Misc.GetDpiForMonitor(mon, 0, out var dpi, out _);
-        return (mi.rcWork, dpi == 0 ? 96 : dpi);
+        return (mi.rcMonitor, mi.rcWork, dpi == 0 ? 96 : dpi);
     }
 
     // ----------------------------------------------------------- hooks

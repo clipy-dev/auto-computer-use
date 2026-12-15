@@ -80,6 +80,29 @@ public sealed class Canvas(int w, int h)
                 f((y * W + x) * 4, x + 0.5f, y + 0.5f);
     }
 
+    /// <summary>
+    /// Anti-aliased ring from radius r0 to r1 whose colour and alpha blend from <paramref name="inner"/> to <paramref name="outer"/>.
+    /// </summary>
+    public void GradientRing(float cx, float cy, float r0, float r1, Rgba inner, Rgba outer)
+    {
+        Each(cx - r1 - 2, cy - r1 - 2, cx + r1 + 2, cy + r1 + 2, (i, px, py) =>
+        {
+            float d = MathF.Sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+            float cov = Math.Clamp(Math.Min(d - r0 + 0.5f, r1 - d + 0.5f), 0, 1);
+            if (cov <= 0) return;
+            float t = Math.Clamp((d - r0) / Math.Max(0.001f, r1 - r0), 0, 1);
+            Blend(i, new Rgba(inner.R + (outer.R - inner.R) * t, inner.G + (outer.G - inner.G) * t,
+                inner.B + (outer.B - inner.B) * t, inner.A + (outer.A - inner.A) * t), cov);
+        });
+    }
+
+    public byte[] ToBytes()
+    {
+        var b = new byte[W * H * 4];
+        unsafe { fixed (byte* p = b) CopyTo(p); }
+        return b;
+    }
+
     /// <summary>Writes premultiplied BGRA (what UpdateLayeredWindow wants).</summary>
     public unsafe void CopyTo(byte* dst)
     {
