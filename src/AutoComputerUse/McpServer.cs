@@ -34,7 +34,7 @@ public sealed class McpServer
             {
                 var replies = new JsonArray();
                 foreach (var m in batch)
-                    if (m is JsonObject o && Handle(o) is { } r) replies.Add(r);
+                    if (m is JsonObject o && Handle(o) is { } r) replies.Add((JsonNode)r);
                 if (replies.Count > 0) Send(replies);
             }
             else if (msg is JsonObject obj && Handle(obj) is { } reply)

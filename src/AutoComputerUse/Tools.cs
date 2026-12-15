@@ -169,7 +169,7 @@ public static class Tools
         var arr = new JsonArray();
         foreach (var d in Defs)
         {
-            arr.Add(new JsonObject
+            arr.Add((JsonNode)new JsonObject
             {
                 ["name"] = d.name,
                 ["title"] = d.title,

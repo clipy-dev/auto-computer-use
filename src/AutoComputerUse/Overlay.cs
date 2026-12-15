@@ -88,8 +88,13 @@ public static unsafe class Overlay
                     uint ex = W.WS_EX_LAYERED | W.WS_EX_TRANSPARENT | W.WS_EX_TOPMOST | W.WS_EX_TOOLWINDOW | W.WS_EX_NOACTIVATE;
                     _pill = User32.CreateWindowEx(ex, cls, name, W.WS_POPUP, 0, 0, 1, 1, 0, 0, inst, 0);
                     _ripple = User32.CreateWindowEx(ex, cls, name, W.WS_POPUP, 0, 0, 1, 1, 0, 0, inst, 0);
-                    User32.SetWindowDisplayAffinity(_pill, W.WDA_EXCLUDEFROMCAPTURE);
-                    User32.SetWindowDisplayAffinity(_ripple, W.WDA_EXCLUDEFROMCAPTURE);
+                    // Hidden from screenshots so the model only sees the real UI.
+                    // ACU_OVERLAY_IN_CAPTURE=1 shows it (used by CI to check the rendering).
+                    if (Environment.GetEnvironmentVariable("ACU_OVERLAY_IN_CAPTURE") != "1")
+                    {
+                        User32.SetWindowDisplayAffinity(_pill, W.WDA_EXCLUDEFROMCAPTURE);
+                        User32.SetWindowDisplayAffinity(_ripple, W.WDA_EXCLUDEFROMCAPTURE);
+                    }
                 }
             }
             if (HooksEnabled)

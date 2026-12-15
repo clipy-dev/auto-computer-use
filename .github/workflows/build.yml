@@ -32,6 +32,8 @@ jobs:
 
       - name: Smoke test (real stdio MCP session)
         shell: pwsh
+        env:
+          ACU_OVERLAY_IN_CAPTURE: "1"
         run: ./tests/smoke.ps1 -Exe publish/auto-computer-use.exe -Out test-output
 
       - uses: actions/upload-artifact@v4

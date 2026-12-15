@@ -112,6 +112,7 @@ try {
 
     $null = Invoke-Tool "set_mode" @{ mode = "drive" }
     Save-Image (Invoke-Tool "screenshot" @{ window = "notepad" }) "notepad.png"
+    Save-Image (Invoke-Tool "click" @{ x = 300; y = 200; screenshot = $true }) "overlay-drive.png"
     $null = Invoke-Tool "scroll" @{ direction = "down"; amount = 2 }
     $null = Invoke-Tool "wait" @{ ms = 200 }
 
