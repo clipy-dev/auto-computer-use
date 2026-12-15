@@ -54,3 +54,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" publish/auto-computer-use.exe --clobber -R "${{ github.repository }}"
+
+      - name: Release (first build of a new <Version>)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "v" + (Select-Xml -Path src/AutoComputerUse/AutoComputerUse.csproj -XPath "//Version").Node.InnerText
+          gh release view $v -R "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) { "Release $v already exists"; exit 0 }
+          gh release create $v publish/auto-computer-use.exe --target "${{ github.sha }}" --title $v --notes-file RELEASE_NOTES.md -R "${{ github.repository }}"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "Published $v"
