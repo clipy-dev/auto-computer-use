@@ -1,0 +1,52 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish (NativeAOT, single exe)
+        run: dotnet publish src/AutoComputerUse/AutoComputerUse.csproj -c Release -r win-x64 -o publish
+
+      - name: Exe info
+        shell: pwsh
+        run: |
+          $f = Get-Item publish/auto-computer-use.exe
+          "{0:N1} MB" -f ($f.Length / 1MB)
+          & $f.FullName --version
+
+      - name: Smoke test (real stdio MCP session)
+        shell: pwsh
+        run: ./tests/smoke.ps1 -Exe publish/auto-computer-use.exe -Out test-output
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auto-computer-use-win-x64
+          path: publish/auto-computer-use.exe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-output
+          path: test-output
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: publish/auto-computer-use.exe
