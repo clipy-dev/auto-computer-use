@@ -43,7 +43,8 @@ jobs:
           $f = "test-output/overlay-drive.png"
           if (Test-Path $f) {
             "OVERLAY_PNG_BEGIN"
-            [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
+            for ($i = 0; $i -lt $b.Length; $i += 2000) { "B64:" + $b.Substring($i, [Math]::Min(2000, $b.Length - $i)) }
             "OVERLAY_PNG_END"
           }
 
